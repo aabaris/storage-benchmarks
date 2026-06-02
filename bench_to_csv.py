@@ -47,7 +47,7 @@ COLUMNS = [
     "profile", "rw", "block_size", "durability", "numjobs", "iodepth",
     "direction", "run_number",
     # -- Environment
-    "fio_version", "engine", "direct", "runtime_s", "file_size",
+    "fio_version", "engine", "direct", "runtime_s", "ramp_time_s", "file_size",
     "mem_total_gb", "file_exceeds_ram", "caches_dropped",
     # -- Metrics
     "ok", "bw_mbs", "iops", "lat_mean_us",
@@ -90,7 +90,7 @@ def flatten_record(rec: dict, doc_metadata: dict) -> dict:
         "run_id", "hostname", "timestamp",
         "profile", "rw", "block_size", "durability", "numjobs", "iodepth",
         "direction", "run_number",
-        "fio_version", "engine", "direct", "runtime_s", "file_size",
+        "fio_version", "engine", "direct", "runtime_s", "ramp_time_s", "file_size",
         "mem_total_gb", "file_exceeds_ram", "caches_dropped",
         "ok", "bw_mbs", "iops", "lat_mean_us", "error",
     ]
