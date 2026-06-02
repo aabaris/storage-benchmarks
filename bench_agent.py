@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """
-bench_agent.py — Single-host storage benchmark agent.
+bench_agent.py - Single-host storage benchmark agent.
 
 Measures the storage visible at ONE point in a stack, runs a curated set of
 workload profiles, and emits a single JSON document. Knows nothing about
-topology, layers, or other nodes — those are metadata fields filled by a
+topology, layers, or other nodes - those are metadata fields filled by a
 wrapper/orchestrator later.
 
 Design contract:
   - Input:  profiles to run, target path, mode, a few overrides
-  - Core:   run fio per (profile × durability × repeat), capture full metrics
+  - Core:   run fio per (profile x durability x repeat), capture full metrics
   - Output: one JSON document to stdout (or -o file)
   - Does NOT render tables, write reports, or know about the wider environment
 
@@ -44,25 +44,25 @@ from typing import List, Optional
 # =============================================================================
 # CONTENTS  (sections in file order)
 #
-#   DIAGNOSTICS        log / warn / die — all to stderr (stdout = JSON only)
-#   FIO PARAMETER MODEL  FIXED_FIO_ARGS + dict→args translator
+#   DIAGNOSTICS        log / warn / die - all to stderr (stdout = JSON only)
+#   FIO PARAMETER MODEL  FIXED_FIO_ARGS + dict->args translator
 #   PROFILES           the workload patterns (edit to add/change a workload)
 #   MODES              quick / operating / limit (edit to change sweep shape)
 #   CONFIG             this run's resolved parameters
-#   RECORD             the output schema — one row per test×direction×repeat
+#   RECORD             the output schema - one row per testxdirectionxrepeat
 #   SETUP              fio check, engine detect, O_DIRECT probe, cache check
 #   FIO EXECUTION      resolve_fio_params, run_fio, extract_metrics
-#   TEST PLAN          build_plan (profile×sweep→tests), build_fio_params
+#   TEST PLAN          build_plan (profilexsweep->tests), build_fio_params
 #   RUN                make_record, run_plan (the execution loop)
 #   OUTPUT             emit (the JSON document)
 #   CLI                parse_args, build_config, main
 #
-# To change WHAT is measured, edit PROFILES and MODES — nothing else moves.
+# To change WHAT is measured, edit PROFILES and MODES - nothing else moves.
 # =============================================================================
 
 
 # =============================================================================
-# DIAGNOSTICS  (stderr only — stdout is reserved for the JSON document)
+# DIAGNOSTICS  (stderr only - stdout is reserved for the JSON document)
 # =============================================================================
 
 def log(msg: str) -> None:
@@ -80,12 +80,12 @@ def die(msg: str) -> None:
 # FIO PARAMETER MODEL
 # All fio parameters live here in one visible place, separated by kind:
 #
-#   FIXED_FIO_ARGS   — harness flags, identical for every run. How the agent
+#   FIXED_FIO_ARGS   - harness flags, identical for every run. How the agent
 #                      talks to fio, not part of the test design.
-#   per-test params  — the workload definition (rw, bs, numjobs, iodepth, etc).
+#   per-test params  - the workload definition (rw, bs, numjobs, iodepth, etc).
 #                      Assembled by build_fio_params() from a Test; this is the
 #                      dict you inspect to see exactly what a test does.
-#   resolved params  — depend on the environment (filename, engine, direct,
+#   resolved params  - depend on the environment (filename, engine, direct,
 #                      size, runtime, output). Filled in by run_fio at run time.
 #
 # fio_params_to_args() turns the merged dict into a command line. Because the
@@ -93,7 +93,7 @@ def die(msg: str) -> None:
 # without running it (see --dry-run).
 # =============================================================================
 
-# Harness flags — same for every fio invocation.
+# Harness flags - same for every fio invocation.
 FIXED_FIO_ARGS = {
     "time_based":     None,      # None = valueless flag (just --time_based)
     "group_reporting": None,
@@ -119,15 +119,15 @@ def fio_params_to_args(params: dict) -> List[str]:
 # =============================================================================
 # WORKLOAD PROFILES
 # Each profile is a named, justified fio pattern covering one corner of the
-# IO space. Together they bracket "anything" — a real workload can be matched
+# IO space. Together they bracket "anything" - a real workload can be matched
 # to whichever profile it resembles after the fact.
 #
 # To add or change a profile, edit this list. Nothing else needs to change.
 #
 # durability:
-#   "scratch" — writes return when the stack accepts them (throughput view)
-#   "sync"    — fdatasync after each write (durable view; checkpoint-relevant)
-#   "both"    — run the profile twice, once each (writes only; reads ignore it)
+#   "scratch" - writes return when the stack accepts them (throughput view)
+#   "sync"    - fdatasync after each write (durable view; checkpoint-relevant)
+#   "both"    - run the profile twice, once each (writes only; reads ignore it)
 # =============================================================================
 
 @dataclass(frozen=True)
@@ -143,27 +143,27 @@ class Profile:
 PROFILES = {
     "seq_read": Profile(
         "seq_read", "read", "1m", "scratch",
-        description="Large sequential read — dataset load, streaming input. Bandwidth ceiling."),
+        description="Large sequential read - dataset load, streaming input. Bandwidth ceiling."),
 
     "seq_write": Profile(
         "seq_write", "write", "1m", "both",
-        description="Large sequential write — checkpoint/restart. Scratch + durable."),
+        description="Large sequential write - checkpoint/restart. Scratch + durable."),
 
     "rand_read": Profile(
         "rand_read", "randread", "4k", "scratch",
-        description="Small random read — IOPS/latency bound, metadata-like access."),
+        description="Small random read - IOPS/latency bound, metadata-like access."),
 
     "rand_write": Profile(
         "rand_write", "randwrite", "4k", "both",
-        description="Small random write — IOPS bound. Scratch + durable."),
+        description="Small random write - IOPS bound. Scratch + durable."),
 
     "mixed": Profile(
         "mixed", "randrw", "16k", "scratch", rwmixread=70,
-        description="70/30 mixed read/write — typical application I/O."),
+        description="70/30 mixed read/write - typical application I/O."),
 
     "lat_floor": Profile(
         "lat_floor", "randread", "4k", "scratch",
-        description="QD1 single-job latency floor — honest per-layer round-trip cost."),
+        description="QD1 single-job latency floor - honest per-layer round-trip cost."),
 }
 
 
@@ -172,19 +172,19 @@ PROFILES = {
 # Control concurrency, runtime, and repeat count. Same profiles, different
 # intensity. short = smoke test, medium = default, long = thorough sweep.
 #
-# Modes are organized around INTENT — the question a run answers — not just
+# Modes are organized around INTENT - the question a run answers - not just
 # duration. The concurrency sweep shape differs by intent:
 #
-#   quick      "does it work, rough ballpark?"  — minimal points, 1 repeat
-#   operating  "what's the usable performance?" — sweep up to/just past the knee
-#   limit      "where does it fall over?"        — push deliberately into saturation
+#   quick      "does it work, rough ballpark?"  - minimal points, 1 repeat
+#   operating  "what's the usable performance?" - sweep up to/just past the knee
+#   limit      "where does it fall over?"        - push deliberately into saturation
 #
 # Each mode defines:
-#   runtime  — seconds per individual fio run (override with --runtime)
-#   repeat   — how many times each test is run (median + spread computed later)
-#   jobs     — numjobs values to sweep (parallelism from separate workers)
-#   iodepth  — queue depths to sweep (outstanding I/Os per worker)
-# Total outstanding I/O = jobs × iodepth. lat_floor always pins to 1×1.
+#   runtime  - seconds per individual fio run (override with --runtime)
+#   repeat   - how many times each test is run (median + spread computed later)
+#   jobs     - numjobs values to sweep (parallelism from separate workers)
+#   iodepth  - queue depths to sweep (outstanding I/Os per worker)
+# Total outstanding I/O = jobs x iodepth. lat_floor always pins to 1x1.
 # =============================================================================
 
 @dataclass(frozen=True)
@@ -203,7 +203,7 @@ MODES = {
         jobs=[1, 4], iodepth=[1, 8]),
 
     # ~45 min: DEFAULT. Sweep the usable range up to and just past the knee.
-    # This is the "performance you can plan around" run — resolution where it
+    # This is the "performance you can plan around" run - resolution where it
     # matters, 3 repeats for a stable median in noisy/virtualized environments.
     # Deliberately stops short of deep saturation (that's what 'limit' is for).
     "operating": Mode(
@@ -212,7 +212,7 @@ MODES = {
 
     # ~1-2 hr: push into saturation on purpose to find the breaking point.
     # Fewer repeats (you want the shape of collapse, not a precise median) but
-    # high concurrency. Expect huge tail latencies at the top — that's the data.
+    # high concurrency. Expect huge tail latencies at the top - that's the data.
     "limit": Mode(
         "limit", runtime=30, repeat=2,
         jobs=[1, 8, 32], iodepth=[1, 16, 64]),
@@ -245,14 +245,14 @@ class Config:
 
 
 # =============================================================================
-# RESULT RECORD  (the durable artifact — one per test × durability × repeat)
+# RESULT RECORD  (the durable artifact - one per test x durability x repeat)
 # This schema is the contract. Metadata fields are present but blank now;
 # a wrapper fills host/layer/appliance later. Keep it flat and JSON-friendly.
 # =============================================================================
 
 @dataclass
 class Record:
-    # ── Metadata (wrapper fills these later; agent supplies what it cheaply can)
+    # -- Metadata (wrapper fills these later; agent supplies what it cheaply can)
     run_id:          str
     hostname:        str
     layer:           str = ""        # e.g. baremetal-nfs, vm-qcow2, vm-client
@@ -260,7 +260,7 @@ class Record:
     config_version:  str = ""        # bump when tuning changes
     timestamp:       str = ""
 
-    # ── Test identity
+    # -- Test identity
     profile:         str = ""
     description:     str = ""
     rw:              str = ""
@@ -271,19 +271,19 @@ class Record:
     direction:      str = ""         # read | write (which side of the result)
     run_number:      int = 0
 
-    # ── Environment
+    # -- Environment
     fio_version:     str = ""
     engine:          str = ""
     direct:          bool = False
     runtime_s:       int = 0
     file_size:       str = ""
-    # ── Cache context — lets you later filter for runs where the working set
+    # -- Cache context - lets you later filter for runs where the working set
     # exceeded RAM (cache-valid) vs runs that may have been served from cache.
     mem_total_gb:    float = 0.0
-    file_exceeds_ram: bool = False   # was the test file >= 2× host RAM?
+    file_exceeds_ram: bool = False   # was the test file >= 2x host RAM?
     caches_dropped:  bool = False    # page cache dropped before this run?
 
-    # ── Metrics
+    # -- Metrics
     ok:              bool = False
     bw_mbs:          Optional[float] = None
     iops:            Optional[float] = None
@@ -310,9 +310,9 @@ def io_uring_usable(target_dir: Path) -> tuple:
     know whether it works where we'll actually benchmark.
 
     Catches all three failure modes with one check:
-      1. not compiled into fio        → fio errors immediately
-      2. kernel.io_uring_disabled=1/2 → io_queue_init: Operation not permitted
-      3. kernel too old / no support  → "your kernel doesn't support io_uring"
+      1. not compiled into fio        -> fio errors immediately
+      2. kernel.io_uring_disabled=1/2 -> io_queue_init: Operation not permitted
+      3. kernel too old / no support  -> "your kernel doesn't support io_uring"
     """
     probe = target_dir / ".iouring_probe"
     try:
@@ -354,7 +354,7 @@ def detect_engine(target_dir: Path) -> str:
         ok, reason = io_uring_usable(target_dir)
         if ok:
             return "io_uring"
-        # io_uring is in fio but doesn't work right now — explain why, fall back.
+        # io_uring is in fio but doesn't work right now - explain why, fall back.
         if "doesn't support" in reason or "not support" in reason:
             warn("io_uring is in fio but the KERNEL does not support it "
                  "(too old, or built without CONFIG_IO_URING). Falling back to libaio.")
@@ -398,7 +398,7 @@ def read_mem_total_gb() -> float:
     try:
         for line in Path("/proc/meminfo").read_text().splitlines():
             if line.startswith("MemTotal"):
-                return int(line.split()[1]) / 1_048_576  # kB → GB
+                return int(line.split()[1]) / 1_048_576  # kB -> GB
     except Exception:
         pass
     return 0.0
@@ -426,7 +426,7 @@ def check_cache_validity(cfg: Config) -> bool:
     The strongest cache defense is a working set that exceeds RAM (and ideally
     every cache in the path). With O_DIRECT this matters less for the local
     page cache, but on NFS/qcow2 layers O_DIRECT is partial, so size is still
-    the reliable defense. Returns True if file >= 2× RAM.
+    the reliable defense. Returns True if file >= 2x RAM.
     """
     mem_gb  = cfg.mem_total_gb
     file_gb = parse_size_to_gb(cfg.file_size)
@@ -436,9 +436,9 @@ def check_cache_validity(cfg: Config) -> bool:
 
     exceeds = file_gb >= 2 * mem_gb
     if not exceeds:
-        warn(f"Test file ({cfg.file_size} ≈ {file_gb:.1f} GB) is small relative "
+        warn(f"Test file ({cfg.file_size} ~ {file_gb:.1f} GB) is small relative "
              f"to host RAM ({mem_gb:.1f} GB).")
-        warn(f"  Reads may be served from cache — numbers could reflect memory, "
+        warn(f"  Reads may be served from cache - numbers could reflect memory, "
              f"not storage.")
         if not cfg.direct:
             warn(f"  O_DIRECT is NOT active, so caching is likely. Strongly "
@@ -453,7 +453,7 @@ def setup(cfg: Config) -> str:
     """Validate target, detect engine, probe O_DIRECT, assess cache risk."""
     cfg.caches_dropped = (os.geteuid() == 0)
     if not cfg.caches_dropped:
-        warn("Not root — cannot drop caches between runs; results may include "
+        warn("Not root - cannot drop caches between runs; results may include "
              "cache effects. Re-run with sudo for cleaner numbers.")
 
     if not shutil.which("fio"):
@@ -467,7 +467,7 @@ def setup(cfg: Config) -> str:
     try:
         probe.touch(); probe.unlink()
     except OSError:
-        die(f"Cannot write to {cfg.target_dir} — check permissions/mount.")
+        die(f"Cannot write to {cfg.target_dir} - check permissions/mount.")
 
     cfg.engine = detect_engine(cfg.target_dir)
     log(f"engine: {cfg.engine}")
@@ -477,9 +477,9 @@ def setup(cfg: Config) -> str:
         log(f"O_DIRECT: {'enabled' if cfg.direct else 'NOT supported, using buffered'}")
         if not cfg.direct:
             warn("O_DIRECT unsupported here (common on NFS/tmpfs). "
-                 "Results include client-side cache effects — expected for this layer.")
+                 "Results include client-side cache effects - expected for this layer.")
 
-    # Cache-validity check — the single most important guard for read numbers
+    # Cache-validity check - the single most important guard for read numbers
     cfg.mem_total_gb = read_mem_total_gb()
     if cfg.mem_total_gb > 0:
         log(f"host RAM: {cfg.mem_total_gb:.1f} GB")
@@ -509,9 +509,9 @@ def drop_caches() -> None:
 def resolve_fio_params(cfg: Config, test_params: dict, output_path: Path) -> dict:
     """
     Merge the three parameter sources into the final fio parameter dict:
-      1. FIXED_FIO_ARGS   — harness flags
-      2. test_params      — the workload (from build_fio_params)
-      3. environment      — filename, engine, direct, size, runtime, output
+      1. FIXED_FIO_ARGS   - harness flags
+      2. test_params      - the workload (from build_fio_params)
+      3. environment      - filename, engine, direct, size, runtime, output
 
     Engine is psync for QD1 (pure latency, avoids async overhead) and the
     detected async engine otherwise.
@@ -528,7 +528,7 @@ def resolve_fio_params(cfg: Config, test_params: dict, output_path: Path) -> dic
         "output":    output_path,
     }
     # Order: fixed harness flags, then workload, then environment.
-    # Later keys win on collision (none expected — the sets are disjoint).
+    # Later keys win on collision (none expected - the sets are disjoint).
     return {**FIXED_FIO_ARGS, **test_params, **resolved}
 
 
@@ -568,7 +568,7 @@ def extract_metrics(job: dict, direction: str) -> Optional[dict]:
         jm = job[direction]
         clat = jm.get("clat_ns", {})
         pct  = clat.get("percentile", {}) or {}
-        # Convert percentile array ns → µs, keep all stops fio reported
+        # Convert percentile array ns -> us, keep all stops fio reported
         clat_pct_us = {k: v / 1000 for k, v in pct.items()}
         return {
             "bw_mbs":      jm["bw"] / 1024,
@@ -583,8 +583,8 @@ def extract_metrics(job: dict, direction: str) -> Optional[dict]:
 
 # =============================================================================
 # TEST PLAN
-# Expand (profile × mode sweep × durability × repeat) into a flat list of
-# tests. lat_floor is pinned to jobs=1, qd=1. Pure function — no I/O.
+# Expand (profile x mode sweep x durability x repeat) into a flat list of
+# tests. lat_floor is pinned to jobs=1, qd=1. Pure function - no I/O.
 # =============================================================================
 
 @dataclass
@@ -630,12 +630,12 @@ def build_plan(cfg: Config) -> List[Test]:
 
 def build_fio_params(test: Test) -> dict:
     """
-    The per-test workload definition as a plain dict — the WHAT of a test.
+    The per-test workload definition as a plain dict - the WHAT of a test.
 
     This is the inspectable surface: everything that defines the workload is
     here in one place, derived only from the Test (profile + sweep point).
     Environment-dependent params (filename, engine, direct, size, runtime,
-    output) are NOT here — run_fio merges those in at execution time.
+    output) are NOT here - run_fio merges those in at execution time.
 
     Returns fio parameter names mapped to values (None = valueless flag).
     """
@@ -716,7 +716,7 @@ def run_plan(cfg: Config, plan: List[Test], fio_version: str) -> List[Record]:
     for idx, t in enumerate(plan, start=1):
         log(f"[{idx}/{total}] {t.profile.name} j{t.numjobs} qd{t.iodepth} {t.durability}")
 
-        # Workload definition for this test — built once, reused across repeats.
+        # Workload definition for this test - built once, reused across repeats.
         test_params = build_fio_params(t)
 
         for run_number in range(1, cfg.mode.repeat + 1):
@@ -734,7 +734,7 @@ def run_plan(cfg: Config, plan: List[Test], fio_version: str) -> List[Record]:
 
 
 # =============================================================================
-# OUTPUT  (one JSON document — the only thing on stdout)
+# OUTPUT  (one JSON document - the only thing on stdout)
 # =============================================================================
 
 def emit(cfg: Config, fio_version: str, records: List[Record],
@@ -752,7 +752,7 @@ def emit(cfg: Config, fio_version: str, records: List[Record],
         "direct": cfg.direct,
         "elapsed_s": elapsed,
         "record_count": len(records),
-        # Cache context for the whole run — quick validity check at a glance.
+        # Cache context for the whole run - quick validity check at a glance.
         "cache_context": {
             "mem_total_gb": round(cfg.mem_total_gb, 1),
             "file_size": cfg.file_size,
@@ -773,7 +773,7 @@ def emit(cfg: Config, fio_version: str, records: List[Record],
     text = json.dumps(doc, indent=2)
     if cfg.output:
         cfg.output.write_text(text + "\n")
-        log(f"wrote {len(records)} records → {cfg.output}")
+        log(f"wrote {len(records)} records -> {cfg.output}")
     else:
         print(text)
 
@@ -788,9 +788,9 @@ def parse_args() -> argparse.Namespace:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Modes (organized by intent, not just duration):
-  quick      ~10 min  "does it work?"        — minimal points, 1 repeat
-  operating  ~75 min  DEFAULT, "usable perf" — sweep to/just past the knee, 3 repeats
-  limit      ~70 min  "where does it break?" — push into saturation, 2 repeats
+  quick      ~10 min  "does it work?"        - minimal points, 1 repeat
+  operating  ~75 min  DEFAULT, "usable perf" - sweep to/just past the knee, 3 repeats
+  limit      ~70 min  "where does it break?" - push into saturation, 2 repeats
 
 Note: write profiles run twice (scratch + sync durability), which is most of
 the runtime. Use --profiles to narrow, or --runtime to adjust per-test length.
@@ -814,11 +814,11 @@ Examples:
                    help="Comma-separated profile names, or 'all' (default)")
     p.add_argument("-s", "--size", default="4g",
                    help="Test file size per job (default: 4g). Should exceed "
-                        "RAM/caches — the agent warns if it doesn't.")
+                        "RAM/caches - the agent warns if it doesn't.")
     p.add_argument("--block-size", default=None,
                    help="Override the block size of ALL selected profiles "
                         "(e.g. 1m, 4m). Default: each profile's own size. "
-                        "Useful for matching a filesystem's block size — e.g. "
+                        "Useful for matching a filesystem's block size - e.g. "
                         "GPFS with a 4m block wants --block-size 4m, since the "
                         "default 4k random profiles hit it at its worst case. "
                         "Scope with --profiles. Passed straight to fio.")
@@ -881,7 +881,7 @@ def main() -> None:
 
     # Dry run: show the exact fio command for each test, run nothing.
     if args.dry_run:
-        log(f"plan: {len(plan)} tests × {cfg.mode.repeat} repeat(s) — DRY RUN")
+        log(f"plan: {len(plan)} tests x {cfg.mode.repeat} repeat(s) - DRY RUN")
         cfg.engine = "io_uring"   # placeholder so engine selection is visible
         for t in plan:
             params = resolve_fio_params(cfg, build_fio_params(t),
@@ -893,7 +893,7 @@ def main() -> None:
         return
 
     fio_version = setup(cfg)
-    log(f"plan: {len(plan)} tests × {cfg.mode.repeat} repeat(s)")
+    log(f"plan: {len(plan)} tests x {cfg.mode.repeat} repeat(s)")
 
     start = time.time()
     records = run_plan(cfg, plan, fio_version)
@@ -903,7 +903,7 @@ def main() -> None:
 
     cfg.bench_target.unlink(missing_ok=True)
     ok = sum(1 for r in records if r.ok)
-    log(f"done in {elapsed//60}m {elapsed%60}s — {ok}/{len(records)} records ok")
+    log(f"done in {elapsed//60}m {elapsed%60}s - {ok}/{len(records)} records ok")
 
 
 if __name__ == "__main__":
