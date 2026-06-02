@@ -232,6 +232,7 @@ class Config:
     use_direct:  bool
     run_id:      str
     output:      Optional[Path]
+    ramp_time:   int = 0      # warm-up seconds before measurement (0 = none)
 
     # Resolved during setup
     direct:        bool = False
@@ -276,6 +277,7 @@ class Record:
     engine:          str = ""
     direct:          bool = False
     runtime_s:       int = 0
+    ramp_time_s:     int = 0
     file_size:       str = ""
     # -- Cache context - lets you later filter for runs where the working set
     # exceeded RAM (cache-valid) vs runs that may have been served from cache.
@@ -527,6 +529,11 @@ def resolve_fio_params(cfg: Config, test_params: dict, output_path: Path) -> dic
         "direct":    1 if cfg.direct else 0,
         "output":    output_path,
     }
+    # ramp_time discards a warm-up window before measurement starts, excluding
+    # cache warm-up from the stats. Only emitted when set (default 0 = off), so
+    # the common case is unchanged.
+    if cfg.ramp_time > 0:
+        resolved["ramp_time"] = cfg.ramp_time
     # Order: fixed harness flags, then workload, then environment.
     # Later keys win on collision (none expected - the sets are disjoint).
     return {**FIXED_FIO_ARGS, **test_params, **resolved}
@@ -686,6 +693,7 @@ def make_record(cfg: Config, t: Test, direction: str, run_number: int,
         engine=("psync" if t.iodepth == 1 else cfg.engine),
         direct=cfg.direct,
         runtime_s=cfg.mode.runtime,
+        ramp_time_s=cfg.ramp_time,
         file_size=cfg.file_size,
         mem_total_gb=round(cfg.mem_total_gb, 1),
         file_exceeds_ram=file_exceeds_ram,
@@ -810,6 +818,11 @@ Examples:
     p.add_argument("--runtime", type=int, default=None,
                    help="Override per-test runtime in seconds (any mode). "
                         "Use longer (120+) to defeat burst credits and smooth variance.")
+    p.add_argument("--ramp-time", type=int, default=0,
+                   help="Warm-up seconds before measurement starts (default 0). "
+                        "fio runs this long first WITHOUT counting it, to exclude "
+                        "cache warm-up from results. Useful on cached layers (GPFS "
+                        "pagepool, NFS) where short runs mix warm-up with steady state.")
     p.add_argument("--profiles", default="all",
                    help="Comma-separated profile names, or 'all' (default)")
     p.add_argument("-s", "--size", default="4g",
@@ -847,6 +860,9 @@ def build_config(args: argparse.Namespace) -> Config:
 
     run_id = args.run_id or time.strftime("%Y%m%d_%H%M%S")
 
+    if args.ramp_time < 0:
+        die("--ramp-time cannot be negative.")
+
     # --block-size overrides every selected profile's block size. Profile is
     # frozen, so rebuild each with the new size. Value passes straight to fio.
     if args.block_size:
@@ -867,6 +883,7 @@ def build_config(args: argparse.Namespace) -> Config:
         use_direct = not args.no_direct,
         run_id     = run_id,
         output     = Path(args.output) if args.output else None,
+        ramp_time  = args.ramp_time,
     )
 
 
