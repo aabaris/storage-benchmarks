@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-bench_to_csv.py — Flatten bench_agent.py JSON output into a CSV.
+bench_to_csv.py - Flatten bench_agent.py JSON output into a CSV.
 
 Reads one JSON document produced by bench_agent.py and writes a flat CSV,
 one row per record. The full clat percentile array in the JSON is reduced to
@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Optional
 
 
-# The percentile keys as fio/​bench_agent store them (strings), mapped to
+# The percentile keys as fio/bench_agent store them (strings), mapped to
 # friendly column names. Edit here to surface different percentiles.
 PERCENTILES = {
     "50.000000":  "p50_us",
@@ -41,14 +41,15 @@ PERCENTILES = {
 # Column order for the CSV. Metadata first (for grouping/filtering),
 # then test identity, then environment, then metrics.
 COLUMNS = [
-    # ── Metadata (from top-level metadata block + per-record fields)
+    # -- Metadata (from top-level metadata block + per-record fields)
     "run_id", "hostname", "layer", "appliance_id", "config_version", "timestamp",
-    # ── Test identity
+    # -- Test identity
     "profile", "rw", "block_size", "durability", "numjobs", "iodepth",
     "direction", "run_number",
-    # ── Environment
+    # -- Environment
     "fio_version", "engine", "direct", "runtime_s", "file_size",
-    # ── Metrics
+    "mem_total_gb", "file_exceeds_ram", "caches_dropped",
+    # -- Metrics
     "ok", "bw_mbs", "iops", "lat_mean_us",
     "p50_us", "p99_us", "p99_9_us", "p99_99_us",
     "error",
@@ -90,6 +91,7 @@ def flatten_record(rec: dict, doc_metadata: dict) -> dict:
         "profile", "rw", "block_size", "durability", "numjobs", "iodepth",
         "direction", "run_number",
         "fio_version", "engine", "direct", "runtime_s", "file_size",
+        "mem_total_gb", "file_exceeds_ram", "caches_dropped",
         "ok", "bw_mbs", "iops", "lat_mean_us", "error",
     ]
     for key in passthrough:
@@ -108,7 +110,7 @@ def convert(doc: dict) -> list:
     metadata = doc.get("metadata", {}) or {}
     records  = doc.get("records", [])
     if not records:
-        sys.exit("[error] no records found in JSON — wrong file?")
+        sys.exit("[error] no records found in JSON - wrong file?")
     return [flatten_record(rec, metadata) for rec in records]
 
 
@@ -148,7 +150,7 @@ def main() -> None:
     if args.output:
         with Path(args.output).open("w", newline="") as f:
             write_csv(rows, f)
-        print(f"[ok] wrote {len(rows)} rows → {args.output}", file=sys.stderr)
+        print(f"[ok] wrote {len(rows)} rows -> {args.output}", file=sys.stderr)
     else:
         write_csv(rows, sys.stdout)
 
