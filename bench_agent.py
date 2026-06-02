@@ -298,18 +298,80 @@ class Record:
 # SETUP
 # =============================================================================
 
-def detect_engine() -> str:
-    """Return best available fio async engine: io_uring > libaio > psync."""
+def io_uring_usable(target_dir: Path) -> tuple:
+    """
+    Definitively test whether io_uring works *right now on target_dir*, by
+    running a tiny real fio job there with --ioengine=io_uring.
+
+    Returns (ok: bool, reason: str). reason is "" on success, else fio's error.
+
+    Probes the ACTUAL benchmark target, not /tmp, because io_uring support can
+    differ by filesystem (e.g. works on local ext4, fails on some NFS). We must
+    know whether it works where we'll actually benchmark.
+
+    Catches all three failure modes with one check:
+      1. not compiled into fio        → fio errors immediately
+      2. kernel.io_uring_disabled=1/2 → io_queue_init: Operation not permitted
+      3. kernel too old / no support  → "your kernel doesn't support io_uring"
+    """
+    probe = target_dir / ".iouring_probe"
+    try:
+        r = subprocess.run(
+            ["fio", "--name=probe", f"--filename={probe}",
+             "--ioengine=io_uring", "--rw=randread", "--bs=4k",
+             "--size=1m", "--iodepth=4", "--runtime=1", "--time_based",
+             "--output-format=json", "--output=/dev/null"],
+            capture_output=True, text=True)
+        if r.returncode == 0:
+            return True, ""
+        reason = (r.stderr.strip().splitlines() or ["(no error text)"])[-1]
+        return False, reason
+    except Exception as e:
+        return False, str(e)
+    finally:
+        probe.unlink(missing_ok=True)
+
+
+def detect_engine(target_dir: Path) -> str:
+    """
+    Return best available fio async engine: io_uring > libaio > psync.
+
+    io_uring is only chosen if fio supports it AND the kernel allows it at
+    runtime (kernel.io_uring_disabled). If fio has io_uring but the kernel
+    forbids it, warn explicitly and fall through to libaio.
+    """
     try:
         out = subprocess.run(["fio", "--enghelp"],
                              capture_output=True, text=True)
         text = out.stdout + out.stderr
     except FileNotFoundError:
         die("fio not found. Install it (apt install fio / yum install fio).")
-    for engine in ("io_uring", "libaio"):
-        # engine names are whitespace-indented in --enghelp output
-        if any(line.strip() == engine for line in text.splitlines()):
-            return engine
+
+    have = {engine for engine in ("io_uring", "libaio")
+            if any(line.strip() == engine for line in text.splitlines())}
+
+    if "io_uring" in have:
+        ok, reason = io_uring_usable(target_dir)
+        if ok:
+            return "io_uring"
+        # io_uring is in fio but doesn't work right now — explain why, fall back.
+        if "doesn't support" in reason or "not support" in reason:
+            warn("io_uring is in fio but the KERNEL does not support it "
+                 "(too old, or built without CONFIG_IO_URING). Falling back to libaio.")
+        elif "perm" in reason.lower():
+            warn("io_uring is in fio but BLOCKED by kernel policy "
+                 "(kernel.io_uring_disabled). Falling back to libaio.")
+            warn("  To enable: sysctl -w kernel.io_uring_disabled=0 (policy permitting).")
+        else:
+            warn(f"io_uring is in fio but not usable: {reason}. Falling back to libaio.")
+
+    if "libaio" in have:
+        return "libaio"
+    if "io_uring" in have:
+        warn("No usable async engine (io_uring not working, libaio absent); "
+             "using psync. Queue-depth tests will not reflect true async behaviour.")
+        return "psync"
+
     warn("No async engine (io_uring/libaio) found; using psync. "
          "Queue-depth tests will not reflect true async behaviour.")
     return "psync"
@@ -407,7 +469,7 @@ def setup(cfg: Config) -> str:
     except OSError:
         die(f"Cannot write to {cfg.target_dir} — check permissions/mount.")
 
-    cfg.engine = detect_engine()
+    cfg.engine = detect_engine(cfg.target_dir)
     log(f"engine: {cfg.engine}")
 
     if cfg.use_direct:
