@@ -200,7 +200,7 @@ MODES = {
     # ~5 min: smoke test. Two points, single run. "Does it run, rough numbers?"
     "quick": Mode(
         "quick", runtime=15, repeat=1,
-        jobs=[1, 8], iodepth=[1, 16]),
+        jobs=[1, 4], iodepth=[1, 8]),
 
     # ~45 min: DEFAULT. Sweep the usable range up to and just past the knee.
     # This is the "performance you can plan around" run — resolution where it
@@ -815,6 +815,13 @@ Examples:
     p.add_argument("-s", "--size", default="4g",
                    help="Test file size per job (default: 4g). Should exceed "
                         "RAM/caches — the agent warns if it doesn't.")
+    p.add_argument("--block-size", default=None,
+                   help="Override the block size of ALL selected profiles "
+                        "(e.g. 1m, 4m). Default: each profile's own size. "
+                        "Useful for matching a filesystem's block size — e.g. "
+                        "GPFS with a 4m block wants --block-size 4m, since the "
+                        "default 4k random profiles hit it at its worst case. "
+                        "Scope with --profiles. Passed straight to fio.")
     p.add_argument("--no-direct", action="store_true",
                    help="Disable O_DIRECT probe (default: try O_DIRECT)")
     p.add_argument("--run-id", default=None,
@@ -839,6 +846,11 @@ def build_config(args: argparse.Namespace) -> Config:
             profiles.append(PROFILES[name])
 
     run_id = args.run_id or time.strftime("%Y%m%d_%H%M%S")
+
+    # --block-size overrides every selected profile's block size. Profile is
+    # frozen, so rebuild each with the new size. Value passes straight to fio.
+    if args.block_size:
+        profiles = [replace(p, block_size=args.block_size) for p in profiles]
 
     # Mode is frozen; apply a --runtime override by building a copy.
     mode = MODES[args.mode]
